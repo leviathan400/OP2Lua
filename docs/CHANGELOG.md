@@ -3,6 +3,27 @@
 All notable changes to OP2Lua (the engine: `OP2LuaCore.dll`, the mission stub, the editor and tools).
 For the author-facing SDK, see the OP2LuaSDK changelog.
 
+## [0.8.23] - 2026-11-30
+
+### Changed
+
+- A script's error messages name its file alone (`cMission.lua:12: ...`), not the full install path, so the script
+  runs alike on machines with different install folders (PR #11, by bufke).
+- `game.find_build_site` visits only each radius's ring, in the same order, with the same answers; the scheduler
+  reads a function's name and definition site only when it logs (PR #12, by bufke).
+- OP2LuaEditor (both editors) is 0.8.23 to match the runtime; no change but the version.
+
+### Fixed
+
+- placement.lua: a player number outside 1-7 (a `players` key, an ally, a unit's `player`) warns and is skipped
+  instead of reaching past the game's player table, which crashed the game while the level was built (PR #8, by
+  bufke).
+- A `when()` condition that raises an error logs its first error to the Mission log, naming where it was defined;
+  it was retried every tick without a word. The condition is kept, so one that fails for a while still fires
+  (PR #9, by bufke).
+
+Saves made with 0.8.21 load and carry on. There is no 0.8.22.
+
 ## [0.8.21] - 2026-11-28
 
 ### Changed

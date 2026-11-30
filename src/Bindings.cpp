@@ -443,7 +443,7 @@ Unit Game_CreateBeacon(sol::table opts) {
 // game.create_beacon goes through TethysAPI's Game::CreateMine, which turns a variant name into the internal number
 // by the bar count (MineManager::GetVariantNum) and pre-rolls a random yield (GetRand(10)) when the yield is random
 // and the variant isn't; neither is here. A value with no name passes too, e.g. q02.dll's variant 3 (Renegades), which
-// the game keeps as given and draws nothing for, where "Random" (-1) draws Rand(3).
+// the game's setter ignores (it stores only 0-2, 0x4056FE) and draws nothing for, where "Random" (-1) draws Rand(3).
 // type: "MiningBeacon" (default), "MagmaVent" or "Fumarole". ore: 0 common, 1 rare, -1 random (default). yield: the
 // game's bar number, 0 = three bars, 1 = two, 2 = one, -1 random (default). variant: the internal variant number,
 // -1 random (default). The beacon made is returned, as create_beacon does; an empty Unit if the game made none.
@@ -1002,11 +1002,12 @@ sol::object Game_FindBuildSite(const std::string& typeName, sol::object from, so
   const int minX = pad, maxX = pad + GameMap::GetWidth() - 1;
   const int minY = 0,   maxY = GameMap::GetHeight() - 1;
   for (int r = 0; r <= maxR; ++r) {
+    // The ring at distance r, row by row from the top, each row left to right: the top and bottom rows whole, the
+    // rows between only their two ends.
     for (int dy = -r; dy <= r; ++dy) {
-      const int ay = (dy < 0) ? -dy : dy;
-      for (int dx = -r; dx <= r; ++dx) {
-        const int ax = (dx < 0) ? -dx : dx;
-        if (std::max(ax, ay) != r) continue;          // only the ring shell at distance r
+      const bool edgeRow = (dy == -r) || (dy == r);
+      const int step = (edgeRow || (r == 0)) ? 1 : 2 * r;
+      for (int dx = -r; dx <= r; dx += step) {
         const Location center(origin.x + dx, origin.y + dy);
         // Validate the TOTAL footprint (building + 1-tile build clearance) so structures aren't jammed
         // together; OP2 requires that border clear. includeBorder=true gives the total rect.

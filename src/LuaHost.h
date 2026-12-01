@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <memory>
 #include <string>
 
 // sol2 - header-only C++ <-> Lua bindings. See third_party/README.md for how to add it.
@@ -22,6 +24,17 @@ class LuaHost {
 
   sol::state& lua() { return lua_; }
 
+  // The most memory the mission's Lua state may hold. An allocation past it fails, which Lua reports as a "not enough
+  // memory" error in the call that made it (after a full garbage collection that may free enough); the game goes on.
+  // It keeps a runaway script from taking the game's address space (a 32-bit process). A script that keeps what it
+  // allocated (a global table that only grows) leaves the state full: from then on its calls, the scheduler's
+  // included, fail with that error, so the script in effect stops while the game goes on (Mission.cpp's LogCbError
+  // logs those errors once per 1000 ticks). 128 MB is over 4x the most a LuaBot colony was measured to use (25 MB on a
+  // 512x512 map; 12 MB on the stock maps).
+  static constexpr size_t kMemoryLimit = 128u << 20;
+  // The allocator's count for a state (lua_newstate's userdata), made with it and kept until it is closed.
+  struct Memory { size_t used = 0; bool warned = false; };
+
   // Run a Lua script file in the main state.
   // Returns true on success. On a Lua error it logs the traceback and shows a message box,
   // and returns false - it never lets the error escape into the game's C/C++ code.
@@ -35,6 +48,7 @@ class LuaHost {
                                           std::string& err);
 
  private:
+  std::unique_ptr<Memory> memory_;   // the current state's count
   sol::state lua_;
   bool initialized_ = false;
 };

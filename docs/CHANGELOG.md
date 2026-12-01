@@ -3,6 +3,22 @@
 All notable changes to OP2Lua (the engine: `OP2LuaCore.dll`, the mission stub, the editor and tools).
 For the author-facing SDK, see the OP2LuaSDK changelog.
 
+## [0.8.24] - 2026-12-01
+
+### Added
+
+- A memory limit for the mission's Lua state: 128 MB, over 4x the most a LuaBot colony was measured to use. A
+  runaway script gets "not enough memory" in the call that allocated (after a full garbage collection), and the game
+  goes on; before, it could take the game's whole 32-bit address space. A script that keeps what it allocated stops
+  in effect, and its out-of-memory errors are logged once, then once per 1000 ticks. `warn()` now does nothing
+  (PR #10, by bufke).
+
+### Changed
+
+- OP2LuaEditor (both editors) is 0.8.24 to match the runtime; no change but the version.
+
+Saves made with 0.8.23 load and carry on.
+
 ## [0.8.23] - 2026-11-30
 
 ### Changed

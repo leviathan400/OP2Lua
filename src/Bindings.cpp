@@ -90,6 +90,31 @@ using Tethys::TethysAPI::Unit;
 using Tethys::TethysAPI::UnitDirection;
 using Tethys::TethysAPI::_Player;
 
+// A Lua array built on the stack with raw sets, for the calls that hand back lists of units: sol's proxy (out[i] = u)
+// does a full lua_settable per entry. The table stays on the stack until Finish() turns it into a reference, so each
+// builder is finished before returning, and two of them in the reverse of the order they were made.
+class ListBuilder {
+ public:
+  explicit ListBuilder(lua_State* L) : L_(L) {
+    lua_createtable(L_, 0, 0);
+    idx_ = lua_absindex(L_, -1);
+  }
+  template <typename T> void Add(const T& value) {
+    sol::stack::push(L_, value);
+    lua_rawseti(L_, idx_, ++n_);
+  }
+  sol::table Finish() {
+    sol::table t(L_, idx_);
+    lua_remove(L_, idx_);
+    return t;
+  }
+
+ private:
+  lua_State* L_;
+  int idx_;
+  lua_Integer n_ = 0;
+};
+
 // Default message sound. OP2's AddMessage always plays a sound by index; there is no true "silent"
 // value, and an out-of-range one (e.g. -1) crashes. 0 is valid. Authors can override per-message.
 constexpr Tethys::SoundID kDefaultMsgSound = static_cast<Tethys::SoundID>(0);
@@ -765,14 +790,14 @@ Trigger Mission_Failure(Trigger condition, sol::optional<sol::table> opts) {
   return NoteObjective(Tethys::TethysAPI::CreateFailureCondition(condition, on), "");
 }
 
-bool Player_OwnsAny(int num, const std::string& typeName) {
+bool Player_OwnsAny(int num, std::string_view typeName) {
   const MapID t = MapIdFromName(typeName);
   if (t == MapID::None) return false;
   for (Unit u : PlayerBuildingEnum(num, t)) { (void)u; return true; }
   for (Unit u : PlayerVehicleEnum(num, t)) { (void)u; return true; }
   return false;
 }
-int Player_UnitCount(int num, const std::string& typeName) {
+int Player_UnitCount(int num, std::string_view typeName) {
   const MapID t = MapIdFromName(typeName);
   if (t == MapID::None) return 0;
   int c = 0;
@@ -783,41 +808,35 @@ int Player_UnitCount(int num, const std::string& typeName) {
 
 // player:units([type]) -> list of this player's units (vehicles + buildings), optionally one type.
 sol::table Player_Units(int num, sol::object typeArg, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
   MapID t = MapID::Any;
-  if (typeArg.is<std::string>()) {
-    t = MapIdFromName(typeArg.as<std::string>());
-    if (t == MapID::None) return out;  // unknown type -> empty list
+  if (typeArg.is<std::string>()) t = MapIdFromName(typeArg.as<std::string_view>());
+  ListBuilder out(ts);
+  if (t != MapID::None) {  // unknown type -> empty list
+    for (Unit u : PlayerVehicleEnum(num, t))  out.Add(u);
+    for (Unit u : PlayerBuildingEnum(num, t)) out.Add(u);
   }
-  int i = 1;
-  for (Unit u : PlayerVehicleEnum(num, t))  out[i++] = u;
-  for (Unit u : PlayerBuildingEnum(num, t)) out[i++] = u;
-  return out;
+  return out.Finish();
 }
 
 // Region:units(player?) -> list of units in the region (optionally filtered to a player).
 sol::table Region_Units(const Region& r, sol::object playerArg, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
   int filterOwner = -1;  // -1 = any player
   if (playerArg.is<LuaPlayer>())   filterOwner = playerArg.as<LuaPlayer>().num;
   else if (playerArg.is<int>())    filterOwner = playerArg.as<int>() - 1;
-  int i = 1;
+  ListBuilder out(ts);
   for (Unit u : InRectEnumerator(MapRect(r.x1, r.y1, r.x2, r.y2))) {
     if (filterOwner >= 0 && u.GetOwner() != filterOwner) continue;
-    out[i++] = u;
+    out.Add(u);
   }
-  return out;
+  return out.Finish();
 }
 // game.units_in_range(at, range) -> the units of every player the game's InRangeEnumerator finds within `range`
 // tiles of `at`, in its order (CPP1's Rand_Meteor rolls again while one of them is a player 1 building).
 sol::table Game_UnitsInRange(sol::object at, int range, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
-  int i = 1;
-  for (Unit u : Tethys::TethysAPI::InRangeEnumerator(LocFrom(at), range)) out[i++] = u;
-  return out;
+  const Location loc = LocFrom(at);
+  ListBuilder out(ts);
+  for (Unit u : Tethys::TethysAPI::InRangeEnumerator(loc, range)) out.Add(u);
+  return out.Finish();
 }
 
 // game.units_closest(at [, count]) -> the units of every player in the order the game's ClosestEnumerator gives them,
@@ -827,38 +846,36 @@ sol::table Game_UnitsInRange(sol::object at, int range, sol::this_state ts) {
 // about squared pixels. A DLL may stop its walk on it: Renegades' repair AI (q02.dll 0x11006D88) stops once the
 // distance's high word has a bit of 0xFFF8 set (0x80000, about 22 tiles). A caller taking one value is unchanged.
 std::tuple<sol::table, sol::table> Game_UnitsClosest(sol::object at, sol::optional<int> count, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
-  sol::table dist = L.create_table();
+  const Location loc = LocFrom(at);
   const int most = count.value_or(INT_MAX);
+  ListBuilder out(ts), dist(ts);
   int i = 0;
-  for (const auto& r : Tethys::TethysAPI::ClosestEnumerator(LocFrom(at))) {
-    if (i >= most) break;
-    out[++i] = r.first;
-    dist[i] = static_cast<lua_Integer>(r.second);
+  for (const auto& r : Tethys::TethysAPI::ClosestEnumerator(loc)) {
+    if (i++ >= most) break;
+    out.Add(r.first);
+    dist.Add(static_cast<lua_Integer>(r.second));
   }
-  return std::make_tuple(out, dist);
+  sol::table d = dist.Finish();
+  return std::make_tuple(out.Finish(), d);
 }
 
 // game.units_at(at) -> the units of every player the game's LocationEnumerator (0x47A6D0, 0x47A710) gives on one tile,
 // in its order (since 0.8.16). It finds a structure on any tile of its footprint, not only on the structure's own tile:
 // Renegades' dock test (q02.dll 0x11006D07) asks whether the first unit beside a ConVec is a Structure Factory.
 sol::table Game_UnitsAt(sol::object at, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
-  int i = 1;
-  for (Unit u : Tethys::TethysAPI::LocationEnumerator(LocFrom(at))) out[i++] = u;
-  return out;
+  const Location loc = LocFrom(at);
+  ListBuilder out(ts);
+  for (Unit u : Tethys::TethysAPI::LocationEnumerator(loc)) out.Add(u);
+  return out.Finish();
 }
 
 // game.units_in_rect(rect) -> the units of every player the game's InRectEnumerator finds in the rectangle
 // {x1, y1, x2, y2} (CPS2's Base1BSmelterCheck looks there for a smelter).
 sol::table Game_UnitsInRect(sol::object rect, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
-  int i = 1;
-  for (Unit u : InRectEnumerator(RectFrom(rect))) out[i++] = u;
-  return out;
+  const MapRect r = RectFrom(rect);
+  ListBuilder out(ts);
+  for (Unit u : InRectEnumerator(r)) out.Add(u);
+  return out.Finish();
 }
 
 // game.find_emp_missile_target(rect, player) -> { x =, y =, raw = true }: the tile the game picks for an EMP missile
@@ -905,14 +922,12 @@ bool Region_Contains(const Region& r, const Unit& u) {
 // filter "Common"/"Rare". Beacons aren't in any player's unit list, so this is how a mission/AI
 // DISCOVERS where the mines are. Sort by distance with unit.x/unit.y on the Lua side.
 sol::table Game_Beacons(sol::object oreArg, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
   int wantOre = -2;  // -2 = any; 0 = Common; 1 = Rare
   if (oreArg.is<std::string>()) {
     const std::string s = oreArg.as<std::string>();
     wantOre = (s == "Rare") ? 1 : (s == "Common") ? 0 : -2;
   }
-  int i = 1;
+  ListBuilder out(ts);
   for (auto it = _Player(kGaiaPlayer).GetBeacons(); it; ++it) {
     Unit b = *it;
     if (b.GetType() != MapID::MiningBeacon) continue;   // skip wreckage / fumaroles / magma vents
@@ -920,9 +935,9 @@ sol::table Game_Beacons(sol::object oreArg, sol::this_state ts) {
       auto*const mo = b.GetMapObject<Tethys::MapObj::MiningBeacon>();
       if ((mo == nullptr) || (static_cast<int>(mo->GetOreType()) != wantOre)) continue;
     }
-    out[i++] = b;
+    out.Add(b);
   }
-  return out;
+  return out.Finish();
 }
 
 // game.find_place(near, type) -> {x=,y=} (author coords) of a clear spot near `near` to place a
@@ -1590,14 +1605,13 @@ LuaGroup Ai_Create(const sol::object& player, GroupKind kind) {
 }
 
 sol::table Group_Units(const LuaGroup& g, sol::this_state ts) {
-  sol::state_view L(ts);
-  sol::table out = L.create_table();
-  if (g.id < 0) return out;
-  ScGroup sg(g.id);
-  if (sg.GetImpl() == nullptr) return out;
-  int i = 0;
-  for (Unit u : sg) out[++i] = u;
-  return out;
+  ListBuilder out(ts);
+  if (g.id >= 0) {
+    ScGroup sg(g.id);
+    if (sg.GetImpl() != nullptr)
+      for (Unit u : sg) out.Add(u);
+  }
+  return out.Finish();
 }
 
 // trigger.damaged{ group=, damage=1 } - a share of a fight group destroyed: 1 all of it, 2 three quarters, 3 half
@@ -2141,11 +2155,9 @@ void RegisterBindings(sol::state& lua) {
     Tethys::TechInfo*const info = Tethys::Research::GetInstance()->GetTechInfo(techId);
     if (info != nullptr) { info->edenCost = cost; info->plymouthCost = cost; } });
   game.set_function("wreckage", [](sol::this_state ts) {
-    sol::state_view L(ts);
-    sol::table out = L.create_table();
-    int i = 1;
-    for (Unit u : PlayerVehicleEnum(6, MapID(0x54))) out[i++] = u;
-    return out; });
+    ListBuilder out(ts);
+    for (Unit u : PlayerVehicleEnum(6, MapID(0x54))) out.Add(u);
+    return out.Finish(); });
   // A tile's graphic: its index in the map's tile mappings (as a map editor shows it). The stock
   // lava maps swap in volcano tiles before an eruption: game.set_tile({ 52, 4 }, 1147).
   game.set_function("tile",     [](sol::object at) { return GameMap::GetTile(LocFrom(at)); });
@@ -2583,19 +2595,17 @@ void RegisterBindings(sol::state& lua) {
       "is_plymouth", sol::property([](const LuaPlayer& p) { return _Player(p.num).IsPlymouth(); }),
       "is_human",    sol::property([](const LuaPlayer& p) { return _Player(p.num).IsHuman(); }),
       "is_ai",       sol::property([](const LuaPlayer& p) { return _Player(p.num).IsAI(); }),
-      "owns_any",    [](const LuaPlayer& p, const std::string& t) { return Player_OwnsAny(p.num, t); },
-      "unit_count",  [](const LuaPlayer& p, const std::string& t) { return Player_UnitCount(p.num, t); },
+      "owns_any",    [](const LuaPlayer& p, std::string_view t) { return Player_OwnsAny(p.num, t); },
+      "unit_count",  [](const LuaPlayer& p, std::string_view t) { return Player_UnitCount(p.num, t); },
       "units",       [](const LuaPlayer& p, sol::object t, sol::this_state ts) { return Player_Units(p.num, t, ts); },
       // buildings([type]): the player's buildings (all, or of one type; an unknown type gives an empty list), in the
       // game's PlayerBuildingEnum order (CES1's SpawnAttack counts them by area).
       "buildings",   [](const LuaPlayer& p, sol::object typeArg, sol::this_state ts) {
-        sol::state_view L(ts);
-        sol::table out = L.create_table();
-        const MapID t = typeArg.is<std::string>() ? MapIdFromName(typeArg.as<std::string>()) : MapID::Any;
-        int i = 1;
+        const MapID t = typeArg.is<std::string>() ? MapIdFromName(typeArg.as<std::string_view>()) : MapID::Any;
+        ListBuilder out(ts);
         if (t != MapID::None)
-          for (Unit u : PlayerBuildingEnum(p.num, t)) out[i++] = u;
-        return out; },
+          for (Unit u : PlayerBuildingEnum(p.num, t)) out.Add(u);
+        return out.Finish(); },
 
       // ---- resources / population (read-write properties; the runtime equivalents of placement) ----
       "ore",        sol::property([](const LuaPlayer& p) { return _Player(p.num).GetCommonOre(); },

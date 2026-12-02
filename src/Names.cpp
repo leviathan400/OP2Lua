@@ -73,9 +73,10 @@ const std::vector<std::pair<const char*, MapID>>& MapIdTable() {
 
 }  // namespace
 
-MapID MapIdFromName(const std::string& name) {
-  static const std::unordered_map<std::string, MapID> kByName = [] {
-    std::unordered_map<std::string, MapID> m;
+// Keyed by views of the table's string literals, so a lookup copies nothing (scripts ask by name many times a tick).
+MapID MapIdFromName(std::string_view name) {
+  static const std::unordered_map<std::string_view, MapID> kByName = [] {
+    std::unordered_map<std::string_view, MapID> m;
     for (const auto& [n, id] : MapIdTable()) m.emplace(n, id);
     return m;
   }();

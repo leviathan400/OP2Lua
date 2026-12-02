@@ -1,13 +1,14 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "Tethys/Game/MapObjectType.h"  // Tethys::MapID
 
 namespace OP2Lua {
 
 // Map a type name (e.g. "CommandCenter", "Tiger", "Microwave") to its MapID; MapID::None if unknown.
-Tethys::MapID MapIdFromName(const std::string& name);
+Tethys::MapID MapIdFromName(std::string_view name);
 
 // Reverse: MapID -> type name (e.g. for unit.type). Empty string if unknown.
 std::string NameFromMapId(Tethys::MapID id);

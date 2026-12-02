@@ -1,8 +1,8 @@
 // Log.cpp - implementation of the minimal logger declared in Log.h.
 //
 // Stamps each line with the wall-clock time AND the current game mark, then writes it to exactly one
-// of three files (Main / Mission / AI) plus (when enabled) stderr, and always the debugger via
-// OutputDebugString. The AI file is opened lazily so a mission with no AI debug never creates one.
+// of three files (Main / Mission / AI) plus (when enabled) stderr, and the debugger via OutputDebugString
+// when something is listening. The AI file is opened lazily so a mission with no AI debug never creates one.
 // A failed CHECK logs and aborts.
 
 #include "Log.h"
@@ -31,6 +31,36 @@ std::string gAIStatusPath;                    // the AI status snapshot file (ov
 bool gToConsole = false;
 MarkProvider gMarkProvider = nullptr;
 
+// The "HH:MM:SS" text and whether a debugger output listener is present, refreshed once per wall-clock second.
+std::time_t gStampSecond = -1;
+char gStampText[16] = "";
+bool gDebugListener = false;
+
+// OutputDebugString raises an exception on every call even with nothing listening, which is most of a line's cost
+// for a script that logs a lot. A debugger shows up in IsDebuggerPresent; DebugView doesn't, but it holds the
+// DBWIN_BUFFER_READY event that OutputDebugString itself looks for.
+bool DebugListenerPresent() {
+  if (IsDebuggerPresent()) return true;
+  for (const char* name : { "DBWIN_BUFFER_READY", "Global\\DBWIN_BUFFER_READY" }) {
+    if (HANDLE h = OpenEventA(SYNCHRONIZE, FALSE, name)) {
+      CloseHandle(h);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Refreshes the cached time text and listener check when the second changes. Called under gLogMutex.
+void RefreshStamp() {
+  const std::time_t t = std::time(nullptr);
+  if (t == gStampSecond) return;
+  gStampSecond = t;
+  std::tm tm{};
+  localtime_s(&tm, &t);
+  std::strftime(gStampText, sizeof(gStampText), "%H:%M:%S", &tm);
+  gDebugListener = DebugListenerPresent();
+}
+
 std::string DateTimeStamp() {
   std::time_t t = std::time(nullptr);
   std::tm tm{};
@@ -52,17 +82,17 @@ const char* LevelName(LogLevel level) {
 // "HH:MM:SS m<mark>" prefix. Time is local wall-clock; mark is the game mark (100 ticks), or "----"
 // when no game is running yet. Logging is presentation only and never feeds the simulation.
 std::string Prefix() {
-  std::time_t t = std::time(nullptr);
-  std::tm tm{};
-  localtime_s(&tm, &t);
-  char timeBuf[16];
-  std::strftime(timeBuf, sizeof(timeBuf), "%H:%M:%S", &tm);
-
+  RefreshStamp();
+  std::string out(gStampText);
   const int mark = gMarkProvider ? gMarkProvider() : -1;
-  char buf[48];
-  if (mark >= 0) std::snprintf(buf, sizeof(buf), "%s m%-5d", timeBuf, mark);
-  else           std::snprintf(buf, sizeof(buf), "%s m----", timeBuf);
-  return buf;
+  if (mark < 0) {
+    out += " m----";
+    return out;
+  }
+  char markText[16];
+  std::snprintf(markText, sizeof(markText), " m%-5d", mark);
+  out += markText;
+  return out;
 }
 
 void WriteHeader(std::ofstream& f, const char* kind, const std::string& header) {
@@ -156,8 +186,8 @@ LogMessage::~LogMessage() {
   if (gToConsole) {
     std::cerr << line;
   }
-  // Always also forward to the debugger output (handy under VS / DebugView).
-  OutputDebugStringA(line.c_str());
+  // The debugger output (VS / DebugView), when one is listening.
+  if (gDebugListener) OutputDebugStringA(line.c_str());
 }
 
 CheckMessage::~CheckMessage() {

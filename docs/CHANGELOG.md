@@ -3,6 +3,23 @@
 All notable changes to OP2Lua (the engine: `OP2LuaCore.dll`, the mission stub, the editor and tools).
 For the author-facing SDK, see the OP2LuaSDK changelog.
 
+## [0.8.25] - 2026-12-02
+
+### Changed
+
+- Faster runtime calls, from bufke's suggestions in issue #13 (items 1, 3 and 4). Nothing a script or a save can see
+  changes:
+  - The calls that return lists of units (`player:units`, `player:buildings`, `region:units`, `group:units`,
+    `game.units_in_range`, `game.units_closest`, `game.units_at`, `game.units_in_rect`, `game.beacons`,
+    `game.wreckage`) build their tables with raw sets.
+  - A log line is sent to the debugger output only while a debugger or DebugView is listening (checked once a
+    second), and its time stamp is formatted once a second.
+  - Type names are looked up without copying them.
+  - A bench of 200 log lines and 200 unit-list calls per tick ran 2000 ticks in 1.5 s, against 3.2 s on 0.8.24.
+- OP2LuaEditor (both editors) is 0.8.25 to match the runtime; no change but the version.
+
+Saves made with 0.8.24 load and carry on.
+
 ## [0.8.24] - 2026-12-01
 
 ### Added

@@ -1,7 +1,7 @@
 # OP2Lua Mission API
 
 The surface a mission author works with in `mission.lua`. Small, shaped like the game, and
-multiplayer-safe by construction (see the note at the bottom). Implemented as of v0.8.25.
+multiplayer-safe by construction (see the note at the bottom). Implemented as of v0.8.26.
 
 ## Coordinates (type what you see in-game)
 
@@ -162,7 +162,7 @@ Prefer `at_mark` / `marks(n)` over the legacy `game.seconds` / `game.minutes`.
 |---|---|
 | `game.create_unit{ type=, player=, at=, count=, weapon=, direction=, lights=, exact= }` | Create units; returns a list of `Unit` (empty for an unknown `type`, with a warning in the log). `at` is any location form. `player` accepts a `Player` or a 1-based number (default `players[1]`). `count` defaults to 1, `direction` to `"East"` (see *Names*), `lights` to on. Each unit goes on a clear tile near `at`, found by the game; `exact = true` places them on `at` itself (several in rows of 4 from `at`), as a mission's setup places its bases (structures beside tubes) - only on tiles known to be free. |
 | `game.message_at(text, sound, player, px, py)` | A message for one player (`nil`: everyone; `sound` as for `game.message`, `false` for none) that points at a spot of the map in pixels, as the stock missions post theirs (CPS2's "Microbe growth detected!"). |
-| `game.version()` | The running OP2LuaCore: its version and when its DLL was built, two strings: `local v, built = game.version()` gives `"0.8.25"`, `"2026-11-17 12:15:06"`. The build time is the DLL's link time (a copy keeps it), the same one the log's first line and OP2LuaEditor's status bar show. |
+| `game.version()` | The running OP2LuaCore: its version and when its DLL was built, two strings: `local v, built = game.version()` gives `"0.8.26"`, `"2026-11-17 12:15:06"`. The build time is the DLL's link time (a copy keeps it), the same one the log's first line and OP2LuaEditor's status bar show. |
 | `game.op2_version()` | The running Outpost 2: the version the game goes by and Outpost2.exe's own file version, two strings (either one nil when it can't be read): `local v, exe = game.op2_version()` gives `"1.4.0.1"`, `"1.2.0.7"` under OPU 1.4.x. The first is the game's `TApp::Version`, the number its multiplayer lobby compares (`1.2.0.7` for the GOG exe alone, `1.3.0.4` retail 1.3.6, `1.4.0.1` OPU 1.4.x); OPU sets it, the file on disk keeps 1.2.0.7. For display only: don't branch game logic on it in multiplayer. |
 | `game.message(text [, sound])` | In-game message (comms panel). `sound` is a name (`"EnemyUnitSighted"`) or raw id; omit for the game's default (Beep8), or `false` for none (e.g. before `game.play_wav`). **Keep `text` short - OP2's comms panel truncates around ~90 chars; put full detail in the log via `print()` instead.** |
 | `game.sound(name_or_id [, toPlayer])` | Play a game sound (e.g. `game.sound("WeAreUnderAttack")`), for everyone or for one player. `toPlayer` is the game's **0-based** player number (`unit.owner`), not a `Player`. |
@@ -230,6 +230,8 @@ passed as a raw integer SoundID. An unknown name plays sound 0.
 | `game.units_closest(at [, count])` | The units of every player in the order the game's `ClosestEnumerator` gives them: nearest `at` first by the game's own measure (not a plain distance sort), at most `count` of them (default all). For walking the units nearest a spot as a mission DLL does. Since 0.8.16 a second table follows: the distance the enumerator gave each unit (same index, its own measure, about squared pixels), for a DLL that stops its walk on it (`local units, dists = game.units_closest(at)`); a caller taking one value is unchanged. |
 | `game.units_at(at)` | The units of every player the game's `LocationEnumerator` gives on one tile, in its order. A structure is found on any tile of its footprint, not only its own tile. Since 0.8.16. |
 | `game.units_in_rect(area)` | The units of every player in the area (a rectangle `{x1, y1, x2, y2}`, a point, a `Region`), as the game's `InRectEnumerator` finds them. |
+| `game.units_near(units, centres, radius)` | Since 0.8.26. The entries of `units` within `radius` tiles of at least one entry of `centres` (`dx * dx + dy * dy <= radius * radius`), in the order of `units` (an entry listed twice, twice): a new list holding the same values. Empty when `radius` is negative or no centre has a tile. For a computer player's "which enemies are near my buildings" without a loop in a loop. The rules of both list helpers follow this table. |
+| `game.nearest_each(points, units)` | Since 0.8.26. Two lists as long as `points`: the entry of `units` nearest each point and its squared distance in tiles (`local nearest, d2 = game.nearest_each(points, units)`), or `false` and `false` where the point, or every unit, has no tile. A tie goes to the lowest `id`, then to the earlier entry of `units`; every entry of `units` with a tile needs a whole-number `id`. |
 | `game.set_music(songs [, repeat_from])` | The music playlist: the game's song numbers in order, and the position (1-based) it starts again from once played through (`TethysGame::SetMusicPlayList`). Set it again in `on_load_save()` (*Saved games*). |
 | `game.player(n)` | The `Player` of slot `n` (1-7), whether or not the lobby has it: a mission's own computer player beyond the lobby's (the game's player 6, say) is `game.player(7)`. |
 | `game.set_required_tech(type, tech)` | The topic a unit type (a name or raw MapID) needs before anyone can build it, to gate units behind a mission's own topics. |
@@ -244,6 +246,20 @@ passed as a raw integer SoundID. An unknown name plays sound 0.
 | `game.disasters_enabled()` | Whether the game has disasters on (`TethysGame::CanHaveDisasters`): in multiplayer, the lobby's Disasters setting. A Colony game reads false (its menu has no such setting), so a colony mission that wants disasters calls `create_*` without asking. |
 | `game.set_daylight_everywhere(on)` / `game.set_daylight_moves(on)` | Full daylight / day-night cycle. |
 | `game.set_initial_light_level(position)` | Where the day/night band starts, as the stock missions set it (e.g. `-32`); with `set_daylight_moves(false)` it stays there. |
+
+**The list helpers** (`game.units_near`, `game.nearest_each`) read only each entry's `x`, `y` and `id`, and change nothing:
+
+- A list is read raw, from index 1 to its first `nil`; its own metatable (`__index`, `__len`) doesn't count.
+- An entry is a `Unit` or a table. Its tile is `entry.x`, `entry.y` as Lua reads them (an entry's metatable counts),
+  or a table's `[1]`, `[2]` when `x` is `nil`. An entry whose `x` or `y` is `nil` has no tile and counts nowhere. Any
+  other value is an error. Liveness isn't read: leave dead units out of the lists.
+- Coordinates and `radius` are whole numbers (an integer, or a float with a whole value) within 2^29 of 0, else an
+  error. They are the status-bar tiles `unit.x` and `unit.y` give; distances are squared, from straight differences
+  (no wrap round a 512-wide map).
+- The same lists give the same answers on every machine. The work counts against the call's instruction budget as
+  it goes (a unit for each entry read, grid cell looked up and distance measured), so a huge call stops as a long
+  loop would. Lists of any length are fine; large ones are searched through a grid, so cost grows about as the
+  lists do.
 
 ## mission.*
 

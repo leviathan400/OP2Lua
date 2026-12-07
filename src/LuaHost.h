@@ -73,6 +73,9 @@ class Call {
   // Whether this call ran out of instructions.
   bool Exhausted() const;
 };
+// Charges `units` of a native call's work (entries read, distances measured) to the call in progress as if they were
+// Lua instructions; past the budget it fails as a Lua call that ran out does. Outside a call nothing is counted.
+void Charge(lua_State* L, long long units);
 }  // namespace Budget
 
 // Installs the author-facing API (game.*, players, units, scheduler, ...). Defined in Bindings.cpp.

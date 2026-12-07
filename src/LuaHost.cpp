@@ -65,13 +65,8 @@ void ResetBudget(lua_State* L) {
   gExhausted = false;
 }
 
-// The count hook. Outside a call (the runtime's own setup) nothing is counted.
-void CountHook(lua_State* L, lua_Debug* ar) {
-  if (gDepth == 0) return;
-  if (!gExhausted) {
-    gUsed += Budget::kHookEvery;
-    if (gUsed <= Budget::kInstructions) return;
-  }
+// The call has run out: the error naming `ar`'s place (logged the first time). Doesn't return.
+void RunOut(lua_State* L, lua_Debug* ar) {
   std::string where = "?";
   if (lua_getinfo(L, "Sl", ar) != 0) where = Where(*ar);
   if (!gExhausted) {
@@ -83,6 +78,16 @@ void CountHook(lua_State* L, lua_Debug* ar) {
   lua_pushfstring(L, "%s: the mission's script ran more than %d million instructions in one call (an endless loop?); "
                   "the call was dropped", where.c_str(), static_cast<int>(Budget::kInstructions / 1000000));
   lua_error(L);
+}
+
+// The count hook. Outside a call (the runtime's own setup) nothing is counted.
+void CountHook(lua_State* L, lua_Debug* ar) {
+  if (gDepth == 0) return;
+  if (!gExhausted) {
+    gUsed += Budget::kHookEvery;
+    if (gUsed <= Budget::kInstructions) return;
+  }
+  RunOut(L, ar);
 }
 
 std::string FunctionWhereOf(lua_State* L, int index);
@@ -197,6 +202,16 @@ Budget::Call::~Call() {
   if (--gDepth == 0) ResetBudget(LuaHost::Get().lua().lua_state());
 }
 bool Budget::Call::Exhausted() const { return gExhausted; }
+void Budget::Charge(lua_State* L, long long units) {
+  if (gDepth == 0) return;
+  if (!gExhausted) {
+    gUsed += units;
+    if (gUsed <= Budget::kInstructions) return;
+  }
+  lua_Debug ar{};
+  if (lua_getstack(L, 1, &ar) == 0) lua_getstack(L, 0, &ar);   // the Lua line that made the native call
+  RunOut(L, &ar);
+}
 
 void LuaHost::Init() {
   // Recreate a fresh state on each call so every mission gets a clean global environment

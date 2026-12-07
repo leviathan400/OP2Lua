@@ -31,6 +31,7 @@
 #include "ApiTypes.h"
 #include "Campaign.h"
 #include "Hackaray.h"
+#include "Lists.h"
 #include "LuaHost.h"
 #include "Log.h"
 #include "Names.h"
@@ -2038,6 +2039,10 @@ void RegisterBindings(sol::state& lua) {
   game.set_function("find_build_site", &Game_FindBuildSite); // footprint-valid structure site (DoBuild anchor)
   game.set_function("footprint",   &Game_Footprint);   // a structure type's tile size (core + total)
   game.set_function("cell",        &Game_Cell);        // read a tile's terrain (passable/cliff/lava/...)
+  // Distance queries over a script's own lists of units (src/Lists.cpp): units_near, nearest_each.
+  game.push();
+  RegisterListHelpers(lua.lua_state(), -1);
+  lua_pop(lua.lua_state(), 1);
   game.set_function("can_place",   &Game_CanPlace);    // tile-flag check: can a structure tile go here?
   game.set_function("map_size",    &Game_MapSize);     // playable map dimensions
   game.set_function("tech",        &Game_Tech);        // a research topic from the loaded tech tree
